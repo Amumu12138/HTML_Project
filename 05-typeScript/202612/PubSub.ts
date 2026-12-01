@@ -7,6 +7,8 @@
  * 表示 emit('login', name, age) 与 emit('logout')
  */
 
+export {}; // 标记为模块，避免与同目录其他文件共享全局作用域
+
 /** 某个事件对应的监听器函数类型 */
 type Listener<T extends any[]> = (...args: T) => void;
 

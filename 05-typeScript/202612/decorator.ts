@@ -5,6 +5,8 @@
 // 编译运行：tsc decorator.ts --target es2020 --lib es2020,dom --strict --skipLibCheck --outDir /tmp/decorator && node /tmp/decorator/decorator.js
 // （skipLibCheck 用于跳过声明文件检查，规避本地 typescript 与 lib.dom.d.ts 的版本不匹配）
 
+export {}; // 标记为模块，避免与同目录其他文件共享全局作用域
+
 /* ---------------- 1. 抽象组件：定义被装饰对象的公共接口 ---------------- */
 interface Beverage {
     /** 描述，叠加配料时不断拼接 */

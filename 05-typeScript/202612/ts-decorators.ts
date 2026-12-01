@@ -10,6 +10,8 @@
 // 等价单文件命令：tsc ts-decorators.ts --target es2020 --lib es2020,dom --strict --skipLibCheck --experimentalDecorators --outDir /tmp/tsdec
 // 未开启 emitDecoratorMetadata，因此无需 reflect-metadata 运行时依赖。
 
+export {}; // 标记为模块，避免与同目录其他文件共享全局作用域
+
 /* ============================================================
  * 1. 装饰器工厂：本身不是装饰器，而是「返回装饰器」的函数，
  *    好处是可以像 @logClass('User') 这样传参。
