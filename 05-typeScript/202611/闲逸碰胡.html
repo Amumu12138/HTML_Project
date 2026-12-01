@@ -82,7 +82,9 @@
   }
   .player .name.dealer { color: #ffd93d; border-color: rgba(255,217,61,0.5); }
   .player .name.active { color: #6ee7ff; border-color: rgba(110,231,255,0.6); box-shadow: 0 0 10px rgba(110,231,255,0.4); }
-  .player .hand { display: flex; }
+  .player .hand { display: flex; gap: 4px; align-items: center; justify-content: center; }
+  /* 每列最多 3 张，纵向堆叠（人类、电脑通用） */
+  .player .hand .hand-col { display: flex; flex-direction: column; gap: 2px; }
   .player .melds { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 260px; }
   .meld { display: flex; gap: 2px; padding: 3px 5px; background: rgba(0,0,0,0.3); border-radius: 6px; }
 
@@ -178,6 +180,48 @@
   .p-bottom .hand .tile.big { font-size: var(--tfb, 21px); }
   .p-bottom .melds { margin-bottom: 4px; }
   .bottom-melds-row { display: flex; gap: 10px; justify-content: center; margin-bottom: 6px; }
+  /* 摸牌区：从牌堆摸到的牌单独摆在桌前，不混入手牌 */
+  .p-bottom .drawn-slot {
+    position: absolute;
+    right: 18px;
+    bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .p-bottom .drawn-slot .drawn-label { font-size: 11px; color: #ffd93d; letter-spacing: 1px; }
+  .p-bottom .drawn-slot .tile {
+    width: var(--tw, 40px); height: var(--th, 54px); font-size: var(--tf, 27px);
+    cursor: pointer;
+  }
+  .p-bottom .drawn-slot .tile.big { font-size: var(--tfb, 21px); }
+  .p-bottom .drawn-slot .tile:hover { transform: translateY(-4px); box-shadow: 0 8px 14px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.6); }
+  .p-bottom .drawn-slot .tile:active { transform: translateY(-1px); }
+
+  /* 右侧听牌提示 */
+  .ting-panel {
+    position: absolute;
+    right: 14px;
+    bottom: 96px;
+    width: 128px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    background: rgba(0,0,0,0.42);
+    border: 1px solid rgba(110,231,255,0.22);
+    border-radius: 10px;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .ting-panel .tp-title { font-size: 11px; color: #8f9cb8; letter-spacing: 1px; }
+  .ting-panel .tp-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ting-panel .tp-item { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .ting-panel .tp-item .tile { width: 30px; height: 42px; font-size: 19px; }
+  .ting-panel .tp-item .tile.big { font-size: 14px; }
+  .ting-panel .tp-item .cnt { font-size: 10px; color: #6ee7ff; }
+  .ting-panel .tp-empty { font-size: 11px; color: #6b7891; }
 
   /* 弹层 */
   .overlay {
@@ -215,6 +259,23 @@
     pointer-events: none;
   }
   .toast.show { opacity: 1; }
+
+  /* 自摸吃牌：桌面展示所有可吃组合样例 */
+  .chi-preview { display: none; flex-direction: column; align-items: center; gap: 6px; max-width: 92vw; }
+  .chi-preview.show { display: flex; }
+  .chi-preview .cp-title { font-size: 11px; color: #ffd93d; letter-spacing: 1px; }
+  .chi-preview .cp-list { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .chi-preview .cp-opt {
+    display: flex; align-items: center; gap: 2px;
+    padding: 5px 7px; cursor: pointer;
+    background: rgba(0,0,0,0.35);
+    border: 1px solid rgba(255,217,61,0.35);
+    border-radius: 8px;
+    transition: all .15s;
+  }
+  .chi-preview .cp-opt:hover { border-color: #ffd93d; box-shadow: 0 0 10px rgba(255,217,61,0.35); }
+  .chi-preview .cp-opt .tile { width: 26px; height: 36px; font-size: 16px; cursor: pointer; }
+  .chi-preview .cp-opt .tile.big { font-size: 12px; }
 </style>
 </head>
 <body>
@@ -249,14 +310,18 @@
     <div class="center">
       <div class="wall-info" id="wallInfo">牌堆剩余 0 张</div>
       <div class="discard-area" id="discardArea"></div>
+      <div class="chi-preview" id="chiPreview"></div>
       <div class="actions" id="actions"></div>
     </div>
 
     <div class="player p-bottom" data-p="0">
       <div class="melds bottom-melds-row" id="melds-0"></div>
       <div class="hand" id="hand-0"></div>
+      <div class="drawn-slot" id="drawn-0"></div>
       <div class="name" id="name-0">你（南）</div>
     </div>
+
+    <div class="ting-panel" id="tingPanel"></div>
 
     <div class="toast" id="toast"></div>
 
@@ -432,6 +497,74 @@
   }
   function canPeng(hand, d) { return countId(hand, d) >= 2; }
 
+  // 摸到的牌 d 与手牌能组成的自吃组合：必须是“同数字”的三张（绞牌，大小混搭）
+  // 例如摸到大伍：手上「小伍+大伍」→ 两小一大；手上「大伍+大伍」→ 一大两小
+  function chiOptions(hand, d) {
+    const dv = tileVal(d), ds = tileSize(d);
+    const other = tileId(ds === 's' ? 'b' : 's', dv);
+    const sameCnt = countId(hand, d);   // 手里与摸到牌完全相同的张数
+    const otherCnt = countId(hand, other); // 手里同数字、另一大小的张数
+    const out = [];
+    if (sameCnt >= 1 && otherCnt >= 1) out.push([d, other]); // 两张同大小 + 一张异大小
+    if (otherCnt >= 2) out.push([other, other]);             // 两张异大小 + 一张同大小
+    return out;
+  }
+
+  // 自摸的牌可以自己吃：在桌面摆出所有吃牌组合样例
+  function offerSelfChi(p) {
+    if (!(state.drawn && state.drawn.player === p)) return;
+    const d = state.drawn.tile;
+    const opts = chiOptions(state.players[p].hand, d);
+    if (!opts.length) return;
+    showChiPreview(opts, d);
+  }
+
+  function showChiPreview(opts, d) {
+    const box = document.getElementById('chiPreview');
+    if (!box) return;
+    box.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'cp-title';
+    title.textContent = '摸到的牌可以吃，点选组合或直接出牌放弃';
+    box.appendChild(title);
+    const list = document.createElement('div');
+    list.className = 'cp-list';
+    opts.forEach(opt => {
+      const o = document.createElement('div');
+      o.className = 'cp-opt';
+      [opt[0], opt[1], d].sort(cmpTile).forEach(id => o.appendChild(tileEl(id)));
+      o.addEventListener('click', () => doSelfChi(opt, d));
+      list.appendChild(o);
+    });
+    box.appendChild(list);
+    box.classList.add('show');
+    render(); // 中央区域变高后重新缩放手牌，避免遮挡
+  }
+
+  function hideChiPreview() {
+    const box = document.getElementById('chiPreview');
+    if (!box) return;
+    box.classList.remove('show');
+    box.innerHTML = '';
+  }
+
+  // 执行自己吃：摸到的牌 + 手牌两张组成面子，然后继续出牌
+  function doSelfChi(opt, d) {
+    if (state.phase !== 'humandiscard' || state.gameOver) return;
+    if (!(state.drawn && state.drawn.player === 0 && state.drawn.tile === d)) return;
+    const pl = state.players[0];
+    if (countId(pl.hand, opt[0]) < 1 || countId(pl.hand, opt[1]) < 1) return;
+    pl.hand = removeN(pl.hand, opt[0], 1);
+    pl.hand = removeN(pl.hand, opt[1], 1);
+    pl.melds.push([opt[0], opt[1], d].sort(cmpTile));
+    state.drawn = null;
+    hideChiPreview();
+    toast('你 吃 ' + tileChar(d));
+    if (pl.hand.length === 0) { endTurn(0); return; }
+    render();
+    enterHumanDiscard();
+  }
+
   /* ============ 游戏状态 ============ */
   const state = {
     players: [],     // {hand:[], melds:[[]], isAI:bool, name}
@@ -442,6 +575,7 @@
     round: 1,
     phase: 'idle',   // idle | humandiscard | humanclaim | aithink | over
     pendingDiscard: null, // {from, tile}
+    drawn: null,          // 当前回合摸到的牌 {player, tile}，单独摆在桌前，不在手牌里
     claimOptions: [],
     gameOver: false,
     winner: null,    // 本局胡牌者（流局为 null），用于定庄
@@ -466,8 +600,10 @@
     state.winner = null;
     state.phase = 'idle';
     state.pendingDiscard = null;
+    state.drawn = null;
     state.claimOptions = [];
     state.discardCount = 0;
+    hideChiPreview();
     for (let i = 0; i < 4; i++) {
       state.players.push({ hand: [], melds: [], isAI: i !== 0, paoTi: 0 });
     }
@@ -569,6 +705,12 @@
   }
   // 回合结束，由下家继续摸牌
   function endTurn(p) {
+    hideChiPreview();
+    // 免打等场景：摸到的牌收回手牌，避免丢失
+    if (state.drawn && state.drawn.player === p) {
+      state.players[p].hand.push(state.drawn.tile);
+      state.drawn = null;
+    }
     state.current = (p + 1) % 4;
     state.phase = 'idle';
     render();
@@ -578,10 +720,11 @@
   }
 
   /* ============ 摸牌 ============ */
+  // 摸牌：摸到的牌不放进手牌，单独记录，摆在出牌者桌前
   function drawTile(p) {
     if (state.wall.length === 0) return null;
     const t = state.wall.pop();
-    state.players[p].hand.push(t);
+    state.drawn = { player: p, tile: t };
     return t;
   }
 
@@ -598,16 +741,16 @@
     render();
     if (!drawn) { endRound('流局'); return; }
 
-    // 煨必须煨、跑必须跑，优先级高于自摸
+    // 煨必须煨、跑必须跑，优先级高于自摸（摸到的牌单独记录在 state.drawn）
     let cur = drawn;
     let tiNow = 0;
     while (cur) {
-      // 已碰/煨三张，自己摸到第四张 → 提（龙），补一张后可继续提
+      // 已碰/煨三张 + 摸到第四张 → 提（龙），补一张后可继续提
       const m3 = pl.melds.find(m => m.length === 3 && m.every(t => t === cur));
       if (m3) {
         m3.push(cur);
         delete m3._wei; // 提后亮出
-        pl.hand = removeN(pl.hand, cur, 1);
+        state.drawn = null; // 摸到的牌进入提牌，离开展牌区
         pl.paoTi++;
         tiNow++;
         toast(NAMES[p] + ' 提（龙）' + tileChar(cur));
@@ -617,10 +760,11 @@
         render();
         continue;
       }
-      // 手里四张相同 → 提（补一张）
-      if (countId(pl.hand, cur) === 4) {
+      // 手里三张相同 + 摸到第四张 → 提（补一张）
+      if (countId(pl.hand, cur) >= 3) {
         pl.melds.push([cur, cur, cur, cur]);
-        pl.hand = removeN(pl.hand, cur, 4);
+        pl.hand = removeN(pl.hand, cur, 3);
+        state.drawn = null; // 摸到的牌进入提牌，离开展牌区
         pl.paoTi++;
         tiNow++;
         toast(NAMES[p] + ' 提 ' + tileChar(cur));
@@ -630,23 +774,45 @@
         render();
         continue;
       }
-      // 原一对 + 摸到第三张 → 煨（三张盖桌面，不能拆；煨后仍需打一张）
-      if (countId(pl.hand, cur) === 3) {
+      // 手里两张相同 + 摸到第三张 → 煨（三张盖桌面，不能拆；煨后仍需打一张）
+      if (countId(pl.hand, cur) >= 2) {
         const wm = [cur, cur, cur];
         wm._wei = true;
         pl.melds.push(wm);
-        pl.hand = removeN(pl.hand, cur, 3);
+        pl.hand = removeN(pl.hand, cur, 2);
+        state.drawn = null; // 摸到的牌进入煨牌，离开展牌区
         toast(NAMES[p] + ' 煨 ' + tileChar(cur));
         render();
       }
       break;
     }
 
-    // 强制动作全部完成后判定自摸（含提补牌自摸）
-    if (canWin(pl, null)) { claimWin(p, cur, true); return; }
+    // 强制动作全部完成后判定自摸（含摸到的那张 / 提补的牌）
+    const drawnTile = (state.drawn && state.drawn.player === p) ? state.drawn.tile : null;
+    if (canWin(pl, drawnTile)) { claimWin(p, drawnTile, true); return; }
+
+    // AI 自摸自吃：非强制煨/提、且不能胡时，直接选一种吃法
+    if (p !== 0 && drawnTile) {
+      const chiOpts = chiOptions(pl.hand, drawnTile);
+      if (chiOpts.length) { aiSelfChi(p, chiOpts[0], drawnTile); return; }
+    }
 
     // 结束强制动作，进入出牌阶段（本回合有提且累计跑/提达两次，可选择免打）
     startDiscard(p, tiNow > 0 && pl.paoTi >= 2);
+    // 自己摸到的牌可以自己吃（已排除强制煨/提，能胡时也不会走到这里）
+    if (p === 0 && !state.gameOver && state.phase === 'humandiscard') offerSelfChi(0);
+  }
+
+  // AI 自摸自吃：选中的组合亮到桌面，随后正常出牌
+  function aiSelfChi(p, opt, d) {
+    const pl = state.players[p];
+    pl.hand = removeN(pl.hand, opt[0], 1);
+    pl.hand = removeN(pl.hand, opt[1], 1);
+    pl.melds.push([opt[0], opt[1], d].sort(cmpTile));
+    state.drawn = null;
+    toast(NAMES[p] + ' 吃 ' + tileChar(d));
+    render();
+    startDiscard(p);
   }
 
   // 胡牌入口：人类弹出选择，AI 直接结算
@@ -662,6 +828,7 @@
   // 人类出牌：提示 + 可选的「免打」（跑/提累计两次及以上时可用）
   function enterHumanDiscard(canMianDa) {
     state.phase = 'humandiscard';
+    hideChiPreview();
     render();
     const a = document.getElementById('actions');
     a.innerHTML = '';
@@ -685,30 +852,57 @@
   // 进入出牌阶段：手牌为空（提/碰/吃/跑后已无牌可打）则直接结束回合
   function startDiscard(p, canMianDa) {
     if (state.gameOver) return;
-    if (state.players[p].hand.length === 0) { endTurn(p); return; }
+    const hasDrawn = !!(state.drawn && state.drawn.player === p);
+    if (state.players[p].hand.length === 0 && !hasDrawn) { endTurn(p); return; }
     if (p === 0) enterHumanDiscard(canMianDa);
     else setTimeout(() => aiDiscard(p), 600);
   }
 
   /* ============ 出牌 ============ */
+  // tileIdx = -1 表示打出桌前摸到的那张牌
   function humanDiscard(tileIdx) {
     if (state.phase !== 'humandiscard' || state.gameOver) return;
+    hideChiPreview();
     const p = 0;
-    const tile = state.players[p].hand.splice(tileIdx, 1)[0];
+    const pl = state.players[p];
+    const hasDrawn = !!(state.drawn && state.drawn.player === p);
+    let tile;
+    if (tileIdx === -1) {
+      if (!hasDrawn) return;
+      tile = state.drawn.tile;
+      state.drawn = null;
+    } else {
+      if (tileIdx < 0 || tileIdx >= pl.hand.length) return;
+      tile = pl.hand.splice(tileIdx, 1)[0];
+      // 打的是手牌：摸到的那张留入手牌
+      if (hasDrawn) { pl.hand.push(state.drawn.tile); state.drawn = null; }
+    }
     doDiscard(p, tile);
   }
 
   function aiDiscard(p) {
     if (state.gameOver) return;
-    const hand = state.players[p].hand;
-    if (hand.length === 0) { endTurn(p); return; } // 无牌可打，直接过
-    // 简单 AI：打最孤立的一张（与其他牌组成句子潜力最低）
+    const pl = state.players[p];
+    const hand = pl.hand;
+    const drawn = (state.drawn && state.drawn.player === p) ? state.drawn.tile : null;
+    if (hand.length === 0 && drawn === null) { endTurn(p); return; } // 无牌可打，直接过
+    // 简单 AI：把摸到的牌与手牌一起评估，打最孤立的一张
+    const pool = drawn === null ? hand.slice() : hand.concat([drawn]);
     let bestIdx = 0, bestScore = Infinity;
-    for (let i = 0; i < hand.length; i++) {
-      const s = tilePotential(hand, hand[i]);
+    for (let i = 0; i < pool.length; i++) {
+      const s = tilePotential(pool, pool[i]);
       if (s < bestScore) { bestScore = s; bestIdx = i; }
     }
-    const tile = hand.splice(bestIdx, 1)[0];
+    let tile;
+    if (drawn !== null && bestIdx >= hand.length) {
+      // 打掉摸到的牌
+      tile = drawn;
+      state.drawn = null;
+    } else {
+      tile = hand.splice(bestIdx, 1)[0];
+      // 打的是手牌：摸到的牌留入手牌
+      if (drawn !== null) { hand.push(drawn); state.drawn = null; }
+    }
     doDiscard(p, tile);
   }
 
@@ -811,6 +1005,7 @@
     // 人类操作面板返回的选项不带 player，统一按 0 处理
     const p = opt.player == null ? 0 : opt.player;
     state.pendingDiscard = null;
+    hideChiPreview();
     if (tile) consumeDiscard(tile);
     if (opt.action === 'hu') { doHu(p, tile, tile == null, opt.label); return; }
     if (opt.action === 'pao') {
@@ -898,12 +1093,14 @@
   function doHu(p, tile, isZimo, label) {
     state.gameOver = true;
     state.phase = 'over';
+    hideChiPreview();
     state.pendingDiscard = null;
     state.winner = p;
     const pl = state.players[p];
-    // 把胡的牌加入展示
+    // 把胡的牌加入展示（自摸的牌在桌前摸牌区，点炮的牌来自弃牌）
     const winHand = pl.hand.slice();
-    if (!isZimo && tile) winHand.push(tile);
+    if (state.drawn && state.drawn.player === p) winHand.push(state.drawn.tile);
+    else if (!isZimo && tile) winHand.push(tile);
     const melds = canHu(winHand, 5 - pl.melds.length) || [];
     const huzi = calcHuzi(pl.melds.concat(melds));
     render();
@@ -1011,13 +1208,39 @@
           }
           handEl.appendChild(col);
         }
+        // 摸到的牌单独摆在桌前（不混入手牌），出牌时可点击打出
+        const drawnEl = document.getElementById('drawn-0');
+        drawnEl.style.setProperty('--tw', tw + 'px');
+        drawnEl.style.setProperty('--th', th + 'px');
+        drawnEl.style.setProperty('--tf', Math.round(tw * 0.675) + 'px');
+        drawnEl.style.setProperty('--tfb', Math.round(tw * 0.525) + 'px');
+        drawnEl.innerHTML = '';
+        if (state.drawn && state.drawn.player === 0) {
+          const lbl = document.createElement('span');
+          lbl.className = 'drawn-label';
+          lbl.textContent = '摸牌';
+          drawnEl.appendChild(lbl);
+          const el = tileEl(state.drawn.tile);
+          if (state.phase === 'humandiscard') {
+            el.addEventListener('click', () => { if (!suppressHandClick) humanDiscard(-1); });
+          }
+          drawnEl.appendChild(el);
+        }
       } else {
-        // AI：牌背
-        const n = pl.hand.length;
-        for (let k = 0; k < n; k++) {
-          const b = document.createElement('div');
-          b.className = 'back';
-          handEl.appendChild(b);
+        // AI：牌背（摸到的牌也算一张牌背），每列最多 3 张纵向堆叠
+        const n = pl.hand.length + ((state.drawn && state.drawn.player === i) ? 1 : 0);
+        const rows = Math.max(1, Math.min(3, n));
+        const cols = Math.ceil(n / rows);
+        for (let c = 0; c < cols; c++) {
+          const col = document.createElement('div');
+          col.className = 'hand-col';
+          for (let r = 0; r < rows; r++) {
+            if (c * rows + r >= n) break;
+            const b = document.createElement('div');
+            b.className = 'back';
+            col.appendChild(b);
+          }
+          handEl.appendChild(col);
         }
       }
       // 亮牌（碰/煨/提/跑/吃）；煨牌三张盖桌面，不能拆
@@ -1049,7 +1272,74 @@
       if (i === arr.length - 1) el.classList.add('latest');
       da.appendChild(el);
     });
+    renderTing();
     updateNames();
+  }
+
+  /* ============ 听牌提示 ============ */
+  // 某张牌在“我可见范围内”已经出现的数量（自己的手牌/煨牌、桌面亮牌、弃牌、自己摸到的牌）
+  function visibleCount(id) {
+    let n = 0;
+    for (let i = 0; i < 4; i++) {
+      const pl = state.players[i];
+      if (i === 0) n += countId(pl.hand, id);
+      for (const m of pl.melds) {
+        if (m._wei && i !== 0) continue; // 别人盖着的煨牌不可见
+        n += countId(m, id);
+      }
+    }
+    for (const d of state.discard) if (d.tile === id) n++;
+    if (state.drawn && state.drawn.player === 0 && state.drawn.tile === id) n++;
+    return n;
+  }
+
+  // 人类当前手牌能胡的牌（补一张即可成胡），并给出剩余张数
+  function tingTiles() {
+    const pl = state.players[0];
+    const res = [];
+    if (!pl || state.gameOver || pl.melds.length >= 5) return res;
+    for (const size of ['s', 'b']) {
+      for (let v = 1; v <= 10; v++) {
+        const id = tileId(size, v);
+        const seen = visibleCount(id);
+        if (seen >= 4) continue; // 全都在明面上了，已无剩余
+        if (canWin(pl, id)) res.push({ tile: id, left: 4 - seen });
+      }
+    }
+    return res.sort((a, b) => b.left - a.left);
+  }
+
+  function renderTing() {
+    const panel = document.getElementById('tingPanel');
+    if (!panel) return;
+    panel.innerHTML = '';
+    if (state.gameOver || !state.players[0]) { panel.style.display = 'none'; return; }
+    panel.style.display = '';
+    const title = document.createElement('div');
+    title.className = 'tp-title';
+    title.textContent = '听牌提示';
+    panel.appendChild(title);
+    const list = document.createElement('div');
+    list.className = 'tp-list';
+    const tings = tingTiles();
+    if (tings.length === 0) {
+      const e = document.createElement('div');
+      e.className = 'tp-empty';
+      e.textContent = '未听牌';
+      list.appendChild(e);
+    } else {
+      tings.forEach(t => {
+        const item = document.createElement('div');
+        item.className = 'tp-item';
+        item.appendChild(tileEl(t.tile));
+        const c = document.createElement('span');
+        c.className = 'cnt';
+        c.textContent = '剩' + t.left;
+        item.appendChild(c);
+        list.appendChild(item);
+      });
+    }
+    panel.appendChild(list);
   }
   function cmpTile(a, b) {
     const sa = tileSize(a) === 's' ? 0 : 1, sb = tileSize(b) === 's' ? 0 : 1;
@@ -1161,6 +1451,7 @@
   function endRound(reason) {
     state.gameOver = true;
     state.phase = 'over';
+    hideChiPreview();
     const ov = document.getElementById('overlay');
     document.getElementById('ovTitle').textContent = reason;
     document.getElementById('ovTitle').classList.remove('lose');
